@@ -1,0 +1,1360 @@
+#include <SFML/Graphics.hpp>
+#include <SFML/Audio.hpp>
+#include <vector>
+
+#include <cmath>
+#include <cstdlib>
+#include <ctime>
+
+using namespace sf;
+using namespace std;
+
+int in_menu = 0;
+float ground_position = 900.f;
+float g_constant = 500.f;
+int bestscore = 0;
+
+class Button
+{
+protected:
+    RectangleShape button;
+    Sprite sprite;
+    Texture* texture;
+    Texture* texture1;
+public:
+    Button(Font& font, Texture* texture, Texture* texture1)
+    {
+        button.setSize(Vector2f(400, 200));
+        button.setPosition(440, 380);
+        button.setFillColor(Color::Red);
+
+        this->texture = texture;
+        this->texture1 = texture1;
+        sprite.setTexture(*(this->texture));
+        sprite.setScale(2.f, 2.f);
+
+        FloatRect spriteBounds = sprite.getLocalBounds();
+        sprite.setPosition(button.getPosition().x, button.getPosition().y);
+    }
+
+    void update(RenderWindow& window, Event event, Music& music, Music& musci)
+    {
+        Vector2i mouse_pos = Mouse::getPosition(window);
+        if (mouse_pos.x > button.getPosition().x && mouse_pos.x < (button.getPosition().x + button.getSize().x) && mouse_pos.y > button.getPosition().y && mouse_pos.y < (button.getPosition().y + button.getSize().y))
+        {
+            button.setFillColor(Color::Magenta);
+            sprite.setTexture(*texture1);
+            if (event.type == Event::MouseButtonPressed)
+            {
+                if (event.mouseButton.button == sf::Mouse::Left)
+                {
+                    musci.stop();
+                    music.play();
+                    in_menu = 1;
+                }
+            }
+        }
+        else
+        {
+            button.setFillColor(Color::Red);
+            sprite.setTexture(*texture);
+        }
+    }
+
+    Sprite getButton()
+    {
+        return sprite;
+    }
+};
+
+class SoundManager
+{
+private:
+    Sound pool[12];
+    Listener listener;
+
+public:
+    SoundManager()
+    {
+        for (int i = 0; i < 12; i++)
+        {
+            Sound sound;
+            sound.setVolume(200.f);
+            pool[i] = sound;
+        }
+    }
+
+    void listener_pos(float x, float y, float z)
+    {
+        listener.setPosition(x, y, z);
+    }
+
+    void play(const SoundBuffer& sound_buffer, float x, float y, float z)
+    {
+        for (int i = 1; i < 12; i++)
+        {
+            if (pool[i].getStatus() != Sound::Playing)
+            {
+                pool[i].setBuffer(sound_buffer);
+                pool[i].setPosition(x, y, z);
+                pool[i].setPitch(rand() / RAND_MAX + 1);
+                pool[i].play();
+                return;
+            }
+        }
+
+        pool[0].stop();
+        pool[0].setBuffer(sound_buffer);
+        pool[0].play();
+    }
+};
+
+class Projectile
+{
+protected:
+    RectangleShape hitbox;
+    Sprite sprite;
+    Texture* texture;
+
+    int damage;
+    float speed;
+
+    float velocity_x;
+    float velocity_y;
+
+    Vector2i cursor;
+    Vector2f player;
+
+    float lifetime;
+    float age;
+
+    bool no_use;
+
+public:
+    Projectile(Texture* texture)
+    {
+        hitbox.setPosition(0, 0);
+        hitbox.setFillColor(Color::Black);
+        hitbox.setSize(Vector2f(25.0f, 25.0f));
+
+        this->texture = texture;
+        sprite.setTexture(*(this->texture));
+        sprite.setScale(2.f, 2.f);
+
+        hitbox.setOrigin(hitbox.getSize().x / 2, hitbox.getSize().y / 2);
+        FloatRect spriteBounds = sprite.getLocalBounds();
+        sprite.setOrigin(spriteBounds.width / 2, spriteBounds.height / 2);
+        sprite.setPosition(hitbox.getPosition().x, hitbox.getPosition().y - spriteBounds.height);
+
+        velocity_x = 0;
+        velocity_y = 0;
+
+        speed = 500.f;
+        damage = 1;
+
+        age = 0.f;
+        lifetime = 5.f;
+
+        no_use = false;
+    }
+
+    void setCoords(Vector2i cursor, Vector2f player)
+    {
+        this->cursor = cursor;
+        this->player = player;
+        hitbox.setPosition(player);
+        sprite.setPosition(player);
+    }
+
+    int getDamage()
+    {
+        return damage;
+    }
+
+    RectangleShape getHitBox()
+    {
+        return hitbox;
+    }
+
+    Sprite getSprite()
+    {
+        return sprite;
+    }
+
+    void move(float deltaTime)
+    {
+        hitbox.move(deltaTime * velocity_x, deltaTime * velocity_y);
+        sprite.move(deltaTime * velocity_x, deltaTime * velocity_y);
+    }
+
+    bool noUse()
+    {
+        return no_use;
+    }
+
+    void clear()
+    {
+        no_use = true;
+    }
+
+    void moves(float deltaTime)
+    {
+        float length = sqrt((cursor.x - player.x) * (cursor.x - player.x) + (cursor.y - player.y) * (cursor.y - player.y));
+        velocity_x = ((cursor.x - player.x) / length) * speed;
+        velocity_y = ((cursor.y - player.y) / length) * speed;
+
+        move(deltaTime);
+
+        age += deltaTime;
+
+        if (age >= lifetime)
+        {
+            no_use = true;
+        }
+    }
+
+    ~Projectile()
+    {
+    }
+};
+
+class Entity
+{
+protected:
+    RectangleShape hitbox;
+    Sprite sprite;
+    Texture* texture;
+
+    bool isDead;
+
+    float speed;
+    float jump_power;
+    float invincible_time;
+    int hp;
+    bool on_ground;
+    bool onDamage;
+
+    float velocity_x;
+    float velocity_y;
+
+public:
+    float getSpeed()
+    {
+        return speed;
+    }
+
+    int getHp()
+    {
+        return hp;
+    }
+
+    void getHit(int other_damage)
+    {
+        hp = hp - other_damage;
+        onDamage = true;
+        invincible_time = 2.f;
+    }
+
+    RectangleShape getHitBox()
+    {
+        return hitbox;
+    }
+
+    Sprite getSprite()
+    {
+        return sprite;
+    }
+
+    bool getOnGround()
+    {
+        return on_ground;
+    }
+
+    void setIsDead()
+    {
+        isDead = true;
+    }
+
+    bool getIsDead()
+    {
+        return isDead;
+    }
+
+    bool isDamaged()
+    {
+        return onDamage;
+    }
+
+};
+
+class Player : public Entity
+{
+private:
+    vector<Projectile> bullets;
+    bool cooldown;
+    float cooldownTimer = 0.f;
+    float physTimer = 0.f;
+    int score;
+    Texture* buxture;
+
+    SoundManager* sound;
+    SoundBuffer* death;
+    SoundBuffer* buffer;
+    Music* delend;
+
+    bool phys;
+
+    bool knockbacked;
+    int knock_direction;
+
+public:
+    Player(Texture* texture, Texture* buxture, SoundBuffer* buffer, SoundBuffer* death, Music* delend, SoundManager* manager)
+    {
+        hitbox.setSize(Vector2f(100.0f, 100.0f));
+        hitbox.setPosition(540, ground_position);
+        hitbox.setFillColor(Color::Blue);
+        this->texture = texture;
+        this->buxture = buxture;
+        sprite.setTexture(*(this->texture));
+        sprite.setScale(2.f, 2.f);
+
+        hitbox.setOrigin(hitbox.getSize().x / 2, hitbox.getSize().y / 2);
+        FloatRect spriteBounds = sprite.getLocalBounds();
+        sprite.setOrigin(spriteBounds.width / 2, spriteBounds.height / 2);
+        sprite.setPosition(hitbox.getPosition().x, hitbox.getPosition().y - spriteBounds.height);
+
+        speed = 600.0f;
+        hp = 3;
+        jump_power = -600.0f;
+        on_ground = true;
+        cooldown = false;
+        isDead = false;
+        onDamage = false;
+        knockbacked = false;
+        velocity_x = 0;
+        knock_direction = 0;
+        phys = false;
+        score = 0;
+
+        this->buffer = buffer;
+        this->death = death;
+        this->delend = delend;
+        sound = manager;
+    }
+
+    vector<Projectile>* getBullets()
+    {
+        return &bullets;
+    }
+
+    void moves(float deltaTime, RenderWindow& window, Event event)
+    {
+        if (!bullets.empty())
+        {
+            for (int i = 0; i < bullets.size(); i++)
+            {
+                bullets[i].moves(deltaTime);
+                if (bullets[i].noUse())
+                    bullets.erase(bullets.begin() + i);
+            }
+        }
+
+        velocity_y += g_constant * deltaTime;
+
+        if (hitbox.getPosition().y + hitbox.getSize().y / 2 > ground_position)
+        {
+            hitbox.setPosition(Vector2f(hitbox.getPosition().x, ground_position - hitbox.getSize().y / 2));
+            sprite.setPosition(hitbox.getPosition());
+            velocity_y = 0;
+            on_ground = true;
+        }
+
+        if (phys)
+        {
+            physTimer -= deltaTime;
+
+            if (velocity_x > 0)
+                velocity_x -= 300.f * deltaTime;
+            else if (velocity_x < 0)
+                velocity_x += 300.f * deltaTime;
+
+            if (physTimer <= 0.f)
+            {
+                phys = false;
+                physTimer = 0.f;
+            }
+        }
+
+        if (!phys)
+        {
+            velocity_x = 0;
+        }
+
+        if (!isDead)
+        {
+            if (cooldown)
+            {
+                cooldownTimer -= deltaTime;
+                if (cooldownTimer <= 0.f)
+                {
+                    cooldown = false;
+                    cooldownTimer = 0.f;
+                }
+            }
+
+            if (onDamage)
+            {
+                hitbox.setFillColor(Color::Magenta);
+                invincible_time -= deltaTime;
+                if (invincible_time <= 0.f)
+                {
+                    onDamage = false;
+                    invincible_time = 0.f;
+                    hitbox.setFillColor(Color::Blue);
+                }
+            }
+
+            if (Keyboard::isKeyPressed(Keyboard::D) && !phys)
+            {
+                velocity_x = speed;
+            }
+            if (Keyboard::isKeyPressed(Keyboard::A) && !phys)
+            {
+                velocity_x = -speed;
+            }
+
+            if (Keyboard::isKeyPressed(Keyboard::Space) && !phys)
+            {
+                if (on_ground)
+                {
+                    velocity_y = jump_power;
+                    on_ground = false;
+                }
+            }
+
+            if (knockbacked)
+            {
+                velocity_x = 500.f * knock_direction;
+                knockbacked = false;
+                phys = true;
+                physTimer = 1.0f;
+            }
+
+            if (event.type == Event::MouseButtonPressed && !cooldown)
+            {
+                if (event.mouseButton.button == sf::Mouse::Left)
+                {
+                    Projectile bullet(buxture);
+                    sound->play(*buffer, hitbox.getPosition().x, hitbox.getPosition().y, 0);
+                    bullet.setCoords(Mouse::getPosition(window), hitbox.getPosition());
+                    bullets.push_back(bullet);
+                    cooldown = true;
+                    cooldownTimer = 1.0f;
+                }
+            }
+
+            if (hp <= 0)
+            {
+                sound->play(*death, hitbox.getPosition().x, hitbox.getPosition().y, 0);
+                delend->play();
+                isDead = true;
+                hitbox.setFillColor(Color::Black);
+            }
+        }
+
+        move(deltaTime);
+    }
+
+    void move(float deltaTime)
+    {
+        if (hitbox.getPosition().x < 1230 && hitbox.getPosition().x > 50)
+        {
+            hitbox.move(deltaTime * velocity_x, deltaTime * velocity_y);
+            sprite.move(deltaTime * velocity_x, deltaTime * velocity_y);
+        }
+        else if (hitbox.getPosition().x >= 1230 && hitbox.getPosition().x > 50)
+        {
+            hitbox.setPosition(1229, hitbox.getPosition().y);
+            sprite.setPosition(1229, hitbox.getPosition().y);
+        }
+        else if (hitbox.getPosition().x < 1230 && hitbox.getPosition().x <= 50)
+        {
+            hitbox.setPosition(51, hitbox.getPosition().y);
+            sprite.setPosition(51, hitbox.getPosition().y);
+        }
+    }
+
+    void knockback(int direction)
+    {
+        knockbacked = true;
+        knock_direction = direction;
+    }
+    int getScore()
+    {
+        return score;
+    }
+
+    void setHp(int heal)
+    {
+        if (hp < 5)
+            hp += heal;
+    }
+
+    void Scores()
+    {
+        score += 10;
+    }
+
+    void clear()
+    {
+        score = 0;
+        hp = 3;
+        isDead = false;
+        phys = false;
+        hitbox.setPosition(540, ground_position);
+        for (int i = 0; i < bullets.size(); i++)
+        {
+            bullets[i].clear();
+        }
+    }
+};
+
+class Display
+{
+    Text score;
+    Text hp;
+    Text dbestscore;
+public:
+    Display(Font& font)
+    {
+        score.setFont(font);
+        score.setString("score");
+        score.setCharacterSize(25);
+        score.setFillColor(Color::Black);
+        score.setPosition(25, 75);
+
+        hp.setFont(font);
+        hp.setString("hp");
+        hp.setCharacterSize(25);
+        hp.setFillColor(Color::Black);
+        hp.setPosition(25, 50);
+
+        dbestscore.setFont(font);
+        dbestscore.setString("hp");
+        dbestscore.setCharacterSize(25);
+        dbestscore.setFillColor(Color::Black);
+        dbestscore.setPosition(25, 100);
+    }
+
+    void update(Player player)
+    {
+        hp.setString("hp: " + to_string(player.getHp()));
+        score.setString("score: " + to_string(player.getScore()));
+        dbestscore.setString("best score: " + to_string(bestscore));
+    }
+
+    Text getHp()
+    {
+        return hp;
+    }
+
+    Text getScore()
+    {
+        return score;
+    }
+
+    Text getBestScore()
+    {
+        return dbestscore;
+    }
+};
+
+class Power
+{
+protected:
+    RectangleShape hitbox;
+    Sprite sprite;
+    Texture* texture;
+public:
+    RectangleShape getHitBox()
+    {
+        return hitbox;
+    }
+    Sprite getSprite()
+    {
+        return sprite;
+    }
+};
+
+class Heal : public Power
+{
+private:
+    int heal;
+    float age;
+    float lifetime;
+    bool no_use;
+public:
+    Heal(Vector2f pos, Texture* texture)
+    {
+        hitbox.setPosition(pos);
+        hitbox.setSize(Vector2f(25, 25));
+        hitbox.setFillColor(Color::Green);
+
+        this->texture = texture;
+        sprite.setTexture(*(this->texture));
+        sprite.setScale(2.f, 2.f);
+
+        hitbox.setOrigin(hitbox.getSize().x / 2, hitbox.getSize().y / 2);
+        FloatRect spriteBounds = sprite.getLocalBounds();
+        sprite.setOrigin(spriteBounds.width / 2, spriteBounds.height / 2);
+        sprite.setPosition(hitbox.getPosition().x, hitbox.getPosition().y - spriteBounds.height);
+
+        no_use = false;
+        age = 0;
+        heal = 1;
+        lifetime = 2;
+    }
+
+    void update(float deltaTime)
+    {
+        age += deltaTime;
+        if (age > lifetime)
+            no_use = true;
+        else if (lifetime - age <= 1)
+        {
+            hitbox.setFillColor(Color::Yellow);
+        }
+    }
+
+    int getHeal()
+    {
+        return heal;
+    }
+    bool getNoUse()
+    {
+        return no_use;
+    }
+};
+
+class PseudoHeal : public Power
+{
+private:
+    int heal;
+    float age;
+    float lifetime;
+    bool no_use;
+public:
+    PseudoHeal(Vector2f pos)
+    {
+        hitbox.setPosition(pos);
+        hitbox.setSize(Vector2f(25, 25));
+        hitbox.setFillColor(Color::Green);
+        hitbox.setOrigin(hitbox.getSize().x / 2, hitbox.getSize().y / 2);
+        no_use = false;
+
+        age = 0;
+        heal = 1;
+        lifetime = 2;
+    }
+
+    void update(float deltaTime)
+    {
+        age += deltaTime;
+        if (age > lifetime)
+            no_use = true;
+        else if (lifetime - age <= 1)
+        {
+            hitbox.setFillColor(Color::Yellow);
+        }
+    }
+
+    int getHeal()
+    {
+        return heal;
+    }
+    bool getNoUse()
+    {
+        return no_use;
+    }
+};
+
+class Alien : public Entity
+{
+private:
+    bool cooldown;
+    bool rightsided;
+    bool isKilled;
+    float age;
+    float lifetime;
+    float jump_potential;
+    float loot_potential;
+
+    int damage;
+
+public:
+    Alien(bool side, Texture* texture)
+    {
+        age = 0.f;
+        lifetime = 6.f;
+        jump_potential = rand() % 100;
+        loot_potential = rand() & 100;
+
+        rightsided = side;
+        hitbox.setSize(Vector2f(100.0f, 100.0f));
+        if (rightsided)
+            hitbox.setPosition(1380, ground_position);
+        else
+            hitbox.setPosition(-100, ground_position);
+        hitbox.setFillColor(Color::Red);
+
+        this->texture = texture;
+        sprite.setTexture(*(this->texture));
+        sprite.setScale(2.f, 2.f);
+
+        hitbox.setOrigin(hitbox.getSize().x / 2, hitbox.getSize().y / 2);
+        FloatRect spriteBounds = sprite.getLocalBounds();
+        sprite.setOrigin(spriteBounds.width / 2, spriteBounds.height / 2);
+        sprite.setPosition(hitbox.getPosition().x, hitbox.getPosition().y - spriteBounds.height);
+
+        speed = rand() % 400 + 400;
+        if (rand() % 100 > 15)
+            hp = 1;
+        else
+            hp = 2;
+        jump_power = 400.f;
+        on_ground = true;
+        isDead = false;
+        damage = 1;
+        isKilled = false;
+    }
+
+    void moves(float deltaTime)
+    {
+        if (rightsided)
+            velocity_x = -speed;
+        else
+            velocity_x = speed;
+
+        velocity_y += g_constant * deltaTime;
+
+        if (hitbox.getPosition().y + hitbox.getSize().y / 2 > ground_position)
+        {
+            hitbox.setPosition(Vector2f(hitbox.getPosition().x, ground_position - hitbox.getSize().y / 2));
+            velocity_y = 0;
+            on_ground = true;
+        }
+        age += deltaTime;
+        if ((hp <= 0))
+        {
+            isKilled = true;
+        }
+        if (age >= lifetime)
+        {
+            isDead = true;
+        }
+        move(deltaTime);
+    }
+
+
+    void move(float deltaTime)
+    {
+        hitbox.move(deltaTime * velocity_x, deltaTime * velocity_y);
+        sprite.move(deltaTime * velocity_x, deltaTime * velocity_y);
+    }
+
+    void jump()
+    {
+        if (on_ground)
+        {
+            velocity_y = -jump_power;
+            on_ground = false;
+        }
+    }
+
+    int getDamage()
+    {
+        return damage;
+    }
+    bool getIsKilled()
+    {
+        return isKilled;
+    }
+
+    float getJumpPotential()
+    {
+        return jump_potential;
+    }
+
+    float getLootPotential()
+    {
+        return loot_potential;
+    }
+
+    bool isRightsided()
+    {
+        return rightsided;
+    }
+};
+
+class WaveManager
+{
+    float randdown;
+    float randside;
+    float age;
+    float difficulty;
+    Texture* texture;
+    Texture* healture;
+    Player* playa;
+
+    SoundManager* sound;
+
+    vector<SoundBuffer*> daddy_sounds;
+    vector<SoundBuffer*> alien_sounds;
+    vector<Alien> aliens;
+    vector<Heal> heal;
+public:
+    WaveManager(Texture* texture, Texture* healture, SoundManager* manager, Player* playa)
+    {
+        age = 0;
+        difficulty = 0;
+        this->texture = texture;
+        this->healture = healture;
+        sound = manager;
+        this->playa = playa;
+        bestscore = 0;
+    }
+
+    void add_alien_sound(SoundBuffer* sound)
+    {
+        alien_sounds.push_back(sound);
+    }
+
+    void add_daddy_sound(SoundBuffer* sound)
+    {
+        daddy_sounds.push_back(sound);
+    }
+
+    void update(float deltaTime, Music& music)
+    {
+        sound->listener_pos(playa->getHitBox().getPosition().x, playa->getHitBox().getPosition().y, 0);
+
+
+        randdown = abs(rand() % 10 + 5 - difficulty);
+        randside = rand() % 2;
+
+        if (difficulty < 4.f)
+            difficulty += deltaTime * 0.1;
+        age += deltaTime;
+        if (age > randdown)
+        {
+            Alien alien(randside, texture);
+            aliens.push_back(alien);
+            age = 0;
+        }
+
+        for (int i = 0; i < aliens.size(); i++)
+        {
+            aliens[i].moves(deltaTime);
+
+            float alienX = aliens[i].getHitBox().getPosition().x;
+            float playerX = playa->getHitBox().getPosition().x;
+            float distance = fabs(alienX - playerX);
+
+            if (!playa->getOnGround() && aliens[i].getJumpPotential() > 25 && distance < 600.0f && (((alienX > playerX) && (aliens[i].isRightsided())) || ((alienX < playerX) && (!aliens[i].isRightsided()))))
+            {
+                aliens[i].jump();
+            }
+        }
+
+        for (int bulletIdx = playa->getBullets()->size() - 1; bulletIdx >= 0; bulletIdx--)
+        {
+            bool bulletHit = false;
+            int hitAlienIndex = -1;
+
+            for (int alienIdx = 0; alienIdx < aliens.size(); alienIdx++)
+            {
+                float alienX = aliens[alienIdx].getHitBox().getPosition().x;
+                float bulletX = playa->getBullets()->at(bulletIdx).getHitBox().getPosition().x;
+                float bulletY = playa->getBullets()->at(bulletIdx).getHitBox().getPosition().y;
+                float distance = fabs(alienX - bulletX);
+
+                if (distance < 600.0f && aliens[alienIdx].getJumpPotential() > 50 && (ground_position - bulletY < 100.f) && (((alienX > bulletX) && (aliens[alienIdx].isRightsided())) || ((alienX < bulletX) && (!aliens[alienIdx].isRightsided()))))
+                {
+                    aliens[alienIdx].jump();
+                }
+
+                if (playa->getBullets()->at(bulletIdx).getHitBox().getGlobalBounds()
+                    .intersects(aliens[alienIdx].getHitBox().getGlobalBounds()))
+                {
+
+                    bulletHit = true;
+                    hitAlienIndex = alienIdx;
+                    break;
+                }
+            }
+
+            if (bulletHit && hitAlienIndex != -1)
+            {
+                sound->play(*(alien_sounds[rand() % 4]), aliens[hitAlienIndex].getHitBox().getPosition().x, aliens[hitAlienIndex].getHitBox().getPosition().y, 0);
+                aliens[hitAlienIndex].getHit(playa->getBullets()->at(bulletIdx).getDamage());
+                playa->getBullets()->erase(playa->getBullets()->begin() + bulletIdx);
+            }
+        }
+
+        for (int i = aliens.size() - 1; i >= 0; i--)
+        {
+            if (aliens[i].getIsDead())
+            {
+                aliens.erase(aliens.begin() + i);
+            }
+            else if (aliens[i].getIsKilled())
+            {
+                playa->Scores();
+                if (aliens[i].getLootPotential() < 10)
+                {
+                    Heal hea(aliens[i].getHitBox().getPosition(), healture);
+                    heal.push_back(hea);
+                }
+                aliens.erase(aliens.begin() + i);
+            }
+        }
+
+
+        for (int i = heal.size() - 1; i >= 0; i--)
+        {
+            heal[i].update(deltaTime);
+
+            if (playa->getHitBox().getGlobalBounds().intersects(heal[i].getHitBox().getGlobalBounds()))
+            {
+                playa->setHp(heal[i].getHeal());
+                heal.erase(heal.begin() + i);
+                continue;
+            }
+
+            if (heal[i].getNoUse())
+            {
+                heal.erase(heal.begin() + i);
+            }
+        }
+
+
+        for (int alienIdx = 0; alienIdx < aliens.size(); alienIdx++)
+        {
+            if (playa->getHitBox().getGlobalBounds().intersects(aliens[alienIdx].getHitBox().getGlobalBounds()) && !playa->isDamaged())
+            {
+                int direction = (aliens[alienIdx].getHitBox().getPosition().x - playa->getHitBox().getPosition().x)/fabs(aliens[alienIdx].getHitBox().getPosition().x - playa->getHitBox().getPosition().x);
+                playa->knockback(-direction);
+                playa->getHit(aliens[alienIdx].getDamage());
+                sound->play(*(daddy_sounds[rand() % 4]), playa->getHitBox().getPosition().x, playa->getHitBox().getPosition().y, 0);
+            }
+            if (playa->getIsDead())
+            {
+                if (music.getStatus() == Music::Playing)
+                    music.stop();
+                in_menu = 2;
+            }
+        }
+
+        if (playa->getScore() > bestscore)
+        {
+            bestscore = playa->getScore();
+        }
+    }
+
+    int collisionCheck(vector<Projectile> bullets)
+    {
+            for (int i = 0; i < bullets.size(); i++)
+            {
+                for (int j = 0; j < aliens.size(); j++)
+                {
+                    if (bullets[i].getHitBox().getGlobalBounds().intersects(aliens[j].getHitBox().getGlobalBounds()))
+                        return j;
+                }
+            }
+            return -1;
+    }
+
+    void clear()
+    {
+        difficulty = 0;
+        for (int i = 0; i < aliens.size(); i++)
+        {
+            aliens[i].setIsDead();
+        }
+        playa->clear();
+    }
+
+    vector<Alien> getAliens()
+    {
+        return aliens;
+    }
+
+    vector<Heal> getHeal()
+    {
+        return heal;
+    }
+
+};
+
+class Button1
+{
+protected:
+    RectangleShape button;
+    Sprite sprite;
+    Texture* texture;
+    Texture* texture1;
+    WaveManager* wave;
+public:
+    Button1(Font& font, Texture* texture, Texture* texture1, WaveManager* wave)
+    {
+        button.setSize(Vector2f(400, 200));
+        button.setPosition(440, 380);
+        button.setFillColor(Color::Red);
+
+        this->wave = wave;
+        this->texture = texture;
+        this->texture1 = texture1;
+        sprite.setTexture(*(this->texture));
+        sprite.setScale(2.f, 2.f);
+
+        FloatRect spriteBounds = sprite.getLocalBounds();
+        sprite.setPosition(button.getPosition().x, button.getPosition().y);
+    }
+
+    void update(RenderWindow& window, Event event, Music& musci, Music& music)
+    {
+        Vector2i mouse_pos = Mouse::getPosition(window);
+        if (mouse_pos.x > button.getPosition().x && mouse_pos.x < (button.getPosition().x + button.getSize().x) && mouse_pos.y > button.getPosition().y && mouse_pos.y < (button.getPosition().y + button.getSize().y))
+        {
+            button.setFillColor(Color::Magenta);
+            sprite.setTexture(*texture1);
+            if (event.type == Event::MouseButtonPressed)
+            {
+                if (event.mouseButton.button == sf::Mouse::Left)
+                {
+                    musci.stop();
+                    music.play();
+                    in_menu = 1;
+                    wave->clear();
+                }
+            }
+        }
+        else
+        {
+            button.setFillColor(Color::Red);
+            sprite.setTexture(*texture);
+        }
+    }
+
+    Sprite getButton()
+    {
+        return sprite;
+    }
+};
+
+int main()
+{
+    srand(static_cast<unsigned int>(time(0)));
+
+    Font font;
+    font.loadFromFile("Fonts/fixay.ttf");
+    RenderWindow window(VideoMode(1280, 960), L"Пришлёпцы", Style::Default);
+    Image icon;
+    /* if (!icon.loadFromFile(""))
+ {
+     return 1;
+ }*/
+ /*window.setIcon(32, 32, icon.getPixelsPtr());*/
+    Texture texture;
+    if (!texture.loadFromFile("Sprites/alien.png"))
+    {
+        return -1;
+    }
+    Texture backgroundTexture;
+    if (!backgroundTexture.loadFromFile("Sprites/background.png"))
+    {
+        return -1;
+    }
+    Texture forwardgroundTexture;
+    if (!forwardgroundTexture.loadFromFile("Sprites/forwardground.png"))
+    {
+        return -1;
+    }
+    Texture player;
+    if (!player.loadFromFile("Sprites/daddy.png"))
+    {
+        return -1;
+    }
+    Texture bullet;
+    if (!bullet.loadFromFile("Sprites/bullet.png"))
+    {
+        return -1;
+    }
+    Texture hp;
+    if (!hp.loadFromFile("Sprites/hp.png"))
+    {
+        return -1;
+    }
+    Texture backgroundMTexture;
+    if (!backgroundMTexture.loadFromFile("Sprites/backgroundm.png"))
+    {
+        return -1;
+    }
+    Texture buttonTexture;
+    if (!buttonTexture.loadFromFile("Sprites/button.png"))
+    {
+        return -1;
+    }
+
+    Texture buttonTexture1;
+    if (!buttonTexture1.loadFromFile("Sprites/button2.png"))
+    {
+        return -1;
+    }
+    
+    Texture button1Texture;
+    if (!button1Texture.loadFromFile("Sprites/resbutton.png"))
+    {
+        return -1;
+    }
+
+    Texture button1Texture1;
+    if (!button1Texture1.loadFromFile("Sprites/resbutton2.png"))
+    {
+        return -1;
+    }
+
+    Sprite backgroundSprite;
+    backgroundSprite.setTexture(backgroundTexture);
+
+    Vector2u textureSize = backgroundTexture.getSize();
+    Vector2u windowSize = window.getSize();
+    float scaleX = (float)windowSize.x / textureSize.x;
+    float scaleY = (float)windowSize.y / textureSize.y;
+    backgroundSprite.setScale(scaleX, scaleY);
+
+    Sprite forwardgroundSprite;
+    forwardgroundSprite.setTexture(forwardgroundTexture);
+
+    Vector2u textureSize1 = forwardgroundTexture.getSize();
+    float scalaX = (float)windowSize.x / textureSize1.x;
+    float scalaY = (float)windowSize.y / textureSize1.y;
+    forwardgroundSprite.setScale(scalaX, scalaY);
+
+    Sprite backgroundMSprite;
+    backgroundMSprite.setTexture(backgroundMTexture);
+
+    Vector2u textureSize2 = backgroundMTexture.getSize();
+    float scaluX = (float)windowSize.x / textureSize2.x;
+    float scaluY = (float)windowSize.y / textureSize2.y;
+    backgroundMSprite.setScale(scalaX, scalaY);
+
+    Music backgroundMusic;
+    Music menuMusic;
+    Music endMusic;
+    if (!backgroundMusic.openFromFile("Music/Delplanetiano.ogg"))
+    {
+        return -1;
+    }
+    if (!menuMusic.openFromFile("Music/Delenu.ogg"))
+    {
+        return -1;
+    }
+    if (!endMusic.openFromFile("Music/Delend.ogg"))
+    {
+        return -1;
+    }
+    backgroundMusic.setLoop(true);
+    backgroundMusic.setVolume(50.f);
+    backgroundMusic.setPitch(1.0f);
+
+    menuMusic.setLoop(true);
+    menuMusic.setVolume(50.f);
+    menuMusic.setPitch(1.0f);
+
+    endMusic.setVolume(50.f);
+    endMusic.setPitch(1.f);
+
+    SoundBuffer alien_hurt;
+    if (!alien_hurt.loadFromFile("Music/alienounouno.ogg"))
+    {
+        return -1;
+    }
+
+    SoundBuffer alien_hurt1;
+    if (!alien_hurt1.loadFromFile("Music/alienounodos.ogg"))
+    {
+        return -1;
+    }
+
+    SoundBuffer alien_hurt2;
+    if (!alien_hurt2.loadFromFile("Music/alienodosuno.ogg"))
+    {
+        return -1;
+    }
+
+    SoundBuffer alien_hurt3;
+    if (!alien_hurt3.loadFromFile("Music/alienodosdos.ogg"))
+    {
+        return -1;
+    }
+
+    SoundBuffer daddy_hurt;
+    if (!daddy_hurt.loadFromFile("Music/daddyahhuno.ogg"))
+    {
+        return -1;
+    }
+
+    SoundBuffer daddy_hurt1;
+    if (!daddy_hurt1.loadFromFile("Music/daddyahhdos.ogg"))
+    {
+        return -1;
+    }
+
+    SoundBuffer daddy_hurt2;
+    if (!daddy_hurt2.loadFromFile("Music/daddyahhtres.ogg"))
+    {
+        return -1;
+    }
+
+    SoundBuffer daddy_hurt3;
+    if (!daddy_hurt3.loadFromFile("Music/daddyahhquadro.ogg"))
+    {
+        return -1;
+    }
+
+    SoundBuffer daddy_dead;
+    if (!daddy_dead.loadFromFile("Music/daddymorte.ogg"))
+    {
+        return -1;
+    }
+
+    SoundBuffer daddy_throw;
+    if (!daddy_throw.loadFromFile("Music/daddyano.ogg"))
+    {
+        return -1;
+    }
+
+    window.setVerticalSyncEnabled(true);
+
+    Clock clock;
+
+    SoundManager manager;
+
+    Player playa(&player, &bullet, &daddy_throw, &daddy_dead, &endMusic, &manager);
+
+    WaveManager wava(&texture, &hp, &manager, &playa);
+    wava.add_alien_sound(&alien_hurt1);
+    wava.add_alien_sound(&alien_hurt2);
+    wava.add_alien_sound(&alien_hurt3);
+    wava.add_alien_sound(&alien_hurt);
+
+    wava.add_daddy_sound(&daddy_hurt1);
+    wava.add_daddy_sound(&daddy_hurt2);
+    wava.add_daddy_sound(&daddy_hurt3);
+    wava.add_daddy_sound(&daddy_hurt);
+
+    Button button(font, &buttonTexture, &buttonTexture1);
+    Button1 button1(font, &button1Texture, &button1Texture1, &wava);
+    Display display(font);
+    menuMusic.play();
+    while (window.isOpen())
+    {
+        Event event;
+        while (window.pollEvent(event))
+        {
+            if (event.type == Event::Closed)
+                window.close();
+        }
+        float deltaTime = clock.restart().asSeconds();
+
+        if (in_menu == 1)
+        {
+            playa.moves(deltaTime, window, event);
+            wava.update(deltaTime, backgroundMusic);
+            display.update(playa);
+
+            window.clear(Color::White);
+            window.draw(backgroundSprite);
+            window.draw(playa.getSprite());
+            if (!playa.getBullets()->empty())
+            {
+                for (int i = 0; i < playa.getBullets()->size(); i++)
+                {
+                    window.draw(playa.getBullets()->at(i).getSprite());
+                }
+            }
+
+            if (!wava.getAliens().empty())
+            {
+                for (int i = 0; i < wava.getAliens().size(); i++)
+                {
+                    //window.draw(wava.getAliens()[i].getHitBox());
+                    window.draw(wava.getAliens()[i].getSprite());
+                }
+            }
+
+            if (!wava.getHeal().empty())
+            {
+                for (int i = 0; i < wava.getHeal().size(); i++)
+                {
+                    window.draw(wava.getHeal()[i].getSprite());
+                }
+            }
+            window.draw(forwardgroundSprite);
+            window.draw(display.getHp());
+            window.draw(display.getScore());
+            window.draw(display.getBestScore());
+            window.display();
+        }
+
+        else if (in_menu == 2)
+        {
+            button1.update(window, event, endMusic, backgroundMusic);
+
+            window.clear(Color::White);
+            window.draw(backgroundSprite);
+            window.draw(playa.getSprite());
+            if (!playa.getBullets()->empty())
+            {
+                for (int i = 0; i < playa.getBullets()->size(); i++)
+                {
+                    window.draw(playa.getBullets()->at(i).getSprite());
+                }
+            }
+
+            if (!wava.getAliens().empty())
+            {
+                for (int i = 0; i < wava.getAliens().size(); i++)
+                {
+                    //window.draw(wava.getAliens()[i].getHitBox());
+                    window.draw(wava.getAliens()[i].getSprite());
+                }
+            }
+
+            if (!wava.getHeal().empty())
+            {
+                for (int i = 0; i < wava.getHeal().size(); i++)
+                {
+                    window.draw(wava.getHeal()[i].getSprite());
+                }
+            }
+            window.draw(forwardgroundSprite);
+            window.draw(button1.getButton());
+            window.draw(display.getHp());
+            window.draw(display.getScore());
+            window.draw(display.getBestScore());
+            window.display();
+        }
+
+        else if (in_menu == 0)
+        {
+            button.update(window, event, backgroundMusic, menuMusic);
+            window.clear(Color::White);
+            window.draw(backgroundMSprite);
+            window.draw(button.getButton());
+            window.display();
+        }
+    }
+    return 0;
+}
